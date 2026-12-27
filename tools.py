@@ -1,8 +1,11 @@
+import json
 from pathlib import Path
 import pdfplumber
 
-REPORTS_DIR = Path(__file__).resolve().parent / "reports"
-SNIPPET_RADIUS = 80
+BASE_DIR = Path(__file__).resolve().parent
+REPORTS_DIR = BASE_DIR / "reports"
+CACHE_DIR = BASE_DIR / "cache"
+SNIPPET_RADIUS = 45
 
 
 def _company_dir(company: str) -> Path:
@@ -36,6 +39,45 @@ def _make_snippet(text: str, index: int, length: int) -> str:
     return f"{prefix}{text[start:end].strip()}{suffix}"
 
 
+def list_reports(company: str) -> list[str]:
+    """Return sorted PDF file names in reports/<company>/."""
+    return [p.name for p in sorted(_company_dir(company).glob("*.pdf"))]
+
+
+def _page_cache_path(company: str, pdf_path: Path) -> Path:
+    return CACHE_DIR / "pages" / company / f"{pdf_path.name}.json"
+
+
+def _load_or_extract_pages(company: str, pdf_path: Path) -> list[str]:
+    """Return extracted text per page, cached on disk in cache/pages/."""
+    stat = pdf_path.stat()
+    cache_path = _page_cache_path(company, pdf_path)
+
+    if cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if (
+                cached.get("size") == stat.st_size
+                and cached.get("mtime_ns") == stat.st_mtime_ns
+                and isinstance(cached.get("pages"), list)
+            ):
+                return cached["pages"]
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    with pdfplumber.open(pdf_path) as pdf:
+        pages = [pdf_page.extract_text() or "" for pdf_page in pdf.pages]
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "pages": pages,
+    }
+    cache_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return pages
+
+
 def search_pages(company: str, query: str) -> list[dict]:
     """Search all PDFs in reports/<company>/ for query (case-insensitive).
 
@@ -50,21 +92,20 @@ def search_pages(company: str, query: str) -> list[dict]:
     results: list[dict] = []
 
     for pdf_path in sorted(folder.glob("*.pdf")):
-        with pdfplumber.open(pdf_path) as pdf:
-            for page_num, pdf_page in enumerate(pdf.pages, start=1):
-                raw_text = pdf_page.extract_text() or ""
-                normalized = " ".join(raw_text.split())
-                match_index = normalized.lower().find(needle)
-                if match_index != -1:
-                    results.append(
-                        {
-                            "file": pdf_path.name,
-                            "page": page_num,
-                            "snippet": _make_snippet(
-                                normalized, match_index, len(needle)
-                            ),
-                        }
-                    )
+        pages = _load_or_extract_pages(company, pdf_path)
+        for page_num, raw_text in enumerate(pages, start=1):
+            normalized = " ".join(raw_text.split())
+            match_index = normalized.lower().find(needle)
+            if match_index != -1:
+                results.append(
+                    {
+                        "file": pdf_path.name,
+                        "page": page_num,
+                        "snippet": _make_snippet(
+                            normalized, match_index, len(needle)
+                        ),
+                    }
+                )
 
     return results
 

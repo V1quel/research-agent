@@ -101,15 +101,20 @@ def _page2_stream() -> str:
 class ToolsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.reports_dir = Path(self.tmp.name)
+        self.base_dir = Path(self.tmp.name)
+        self.reports_dir = self.base_dir / "reports"
+        self.cache_dir = self.base_dir / "cache"
         acme_dir = self.reports_dir / "acme"
         acme_dir.mkdir(parents=True)
         _make_pdf(acme_dir / "annual-2025.pdf", [_page1_stream(), _page2_stream()])
-        self.patcher = patch.object(tools, "REPORTS_DIR", self.reports_dir)
-        self.patcher.start()
+        self.reports_patcher = patch.object(tools, "REPORTS_DIR", self.reports_dir)
+        self.cache_patcher = patch.object(tools, "CACHE_DIR", self.cache_dir)
+        self.reports_patcher.start()
+        self.cache_patcher.start()
 
     def tearDown(self) -> None:
-        self.patcher.stop()
+        self.cache_patcher.stop()
+        self.reports_patcher.stop()
         self.tmp.cleanup()
 
     def test_search_pages_case_insensitive_and_across_lines(self) -> None:
@@ -152,6 +157,17 @@ class ToolsTest(unittest.TestCase):
             tools.search_pages("..", "revenue")
         with self.assertRaises(ValueError):
             tools.read_page("acme", "../annual-2025.pdf", 1)
+
+    def test_search_pages_uses_disk_cache(self) -> None:
+        first_hits = tools.search_pages("acme", "recurring revenue")
+        self.assertEqual(len(first_hits), 1)
+        cache_file = self.cache_dir / "pages" / "acme" / "annual-2025.pdf.json"
+        self.assertTrue(cache_file.is_file())
+
+        with patch.object(tools.pdfplumber, "open", side_effect=AssertionError("should use cache")):
+            second_hits = tools.search_pages("acme", "operating margin")
+        self.assertEqual(len(second_hits), 1)
+        self.assertEqual(second_hits[0]["page"], 2)
 
 
 if __name__ == "__main__":
