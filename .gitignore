@@ -2,3 +2,4 @@
 .venv/
 reports/
 cache/
+__pycache__/

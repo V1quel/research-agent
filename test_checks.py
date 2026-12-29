@@ -397,6 +397,21 @@ class ChecksTest(unittest.TestCase):
             self.assertTrue(res_prose["ok"])
             self.assertFalse(res_prose["column_checked"])
 
+    def test_ratios_mark_unconfirmed_only_when_input_column_unchecked(self) -> None:
+        results = [
+            {"metric": "revenue", "period": "2024", "ok": True, "missing": False, "check_status": "verified", "norm_value": 100.0},
+            {"metric": "revenue", "period": "2025", "ok": True, "missing": False, "check_status": "verified, column not checked", "norm_value": 120.0},
+            {"metric": "reported operating profit", "period": "2024", "ok": True, "missing": False, "check_status": "verified", "norm_value": 20.0},
+            {"metric": "reported operating profit", "period": "2025", "ok": True, "missing": False, "check_status": "verified", "norm_value": 18.0},
+            {"metric": "EPS", "period": "2025", "ok": True, "missing": False, "check_status": "verified", "norm_value": 2.0},
+        ]
+        ratios = checks.calculate_ratios(results, share_price=40.0)
+        unconfirmed = ratios["unconfirmed"]
+        self.assertIn("operating_margin_pct:2025", unconfirmed)
+        self.assertNotIn("operating_margin_pct:2024", unconfirmed)
+        self.assertIn("revenue_growth_pct:2025 vs 2024", unconfirmed)
+        self.assertNotIn("pe_ratio", unconfirmed)
+
     def test_ratios_and_flags(self) -> None:
         data = [
             ("revenue", "2024", "100", "EUR million"),
@@ -408,6 +423,8 @@ class ChecksTest(unittest.TestCase):
             ("total equity", "2024", "100", "EUR million"),
             ("total equity", "2025", "100", "EUR million"),
             ("EPS", "2025", "2.0", "EUR"),
+            ("EPS", "Q1-Q3 2025", "1.2", "EUR"),
+            ("EPS", "Q1-Q3 2026", "1.7", "EUR"),
             ("dividend per share", "2025", "1.0", "EUR"),
         ]
         results = []
@@ -432,6 +449,8 @@ class ChecksTest(unittest.TestCase):
         self.assertAlmostEqual(ratios["operating_margin_pct"]["2025"], 15.0)
         self.assertAlmostEqual(ratios["revenue_growth_pct"]["2025 vs 2024"], 20.0)
         self.assertAlmostEqual(ratios["net_debt_to_equity"]["2025"], 0.5)
+        self.assertAlmostEqual(ratios["ltm_eps"], 2.5)
+        self.assertAlmostEqual(ratios["pe_ltm_ratio"], 16.0)
         self.assertAlmostEqual(ratios["pe_ratio"], 20.0)
         self.assertAlmostEqual(ratios["dividend_yield_pct"], 2.5)
 

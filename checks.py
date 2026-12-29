@@ -493,12 +493,13 @@ def load_figures(company: str) -> list[dict[str, Any]]:
     db_path = tools.CACHE_DIR / "figures.db"
     if not db_path.is_file():
         return []
-    conn = sqlite3.connect(db_path)
+    conn = agent._init_db()
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
             """
-            SELECT company, metric, value, unit, period, file, page, quote, label, status
+            SELECT company, metric, value, unit, period, file, page, quote, label,
+                   status, check_status, check_reason
             FROM figures
             WHERE company = ?
             ORDER BY metric, period
@@ -748,11 +749,22 @@ def _index_normalized(results: list[dict[str, Any]]) -> dict[tuple[str, str], fl
     return index
 
 
+def _index_unconfirmed(results: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Return (metric_lower, period) keys verified without a column check."""
+    unconfirmed: set[tuple[str, str]] = set()
+    for item in results:
+        if item.get("check_status") == "verified, column not checked":
+            unconfirmed.add((item["metric"].strip().lower(), item["period"].strip()))
+    return unconfirmed
+
+
 def calculate_ratios(
     results: list[dict[str, Any]], share_price: float | None = None
 ) -> dict[str, Any]:
     """Calculate financial ratios in plain Python from verified normalized figures."""
     vals = _index_normalized(results)
+    no_col = _index_unconfirmed(results)
+    unconfirmed: set[str] = set()
 
     op_margins: dict[str, float] = {}
     debt_to_equity: dict[str, float] = {}
@@ -761,41 +773,76 @@ def calculate_ratios(
         op = vals.get(("reported operating profit", period))
         if rev and op is not None:
             op_margins[period] = (op / rev) * 100.0
+            if ("revenue", period) in no_col or ("reported operating profit", period) in no_col:
+                unconfirmed.add(f"operating_margin_pct:{period}")
 
         debt = vals.get(("net debt", period))
         equity = vals.get(("total equity", period))
         if debt is not None and equity:
             debt_to_equity[period] = debt / equity
+            if ("net debt", period) in no_col or ("total equity", period) in no_col:
+                unconfirmed.add(f"net_debt_to_equity:{period}")
 
     rev_growth: dict[str, float] = {}
     for prev, curr in PERIOD_COMPARISONS:
         r_prev = vals.get(("revenue", prev))
         r_curr = vals.get(("revenue", curr))
         if r_prev and r_curr is not None:
-            rev_growth[f"{curr} vs {prev}"] = ((r_curr - r_prev) / abs(r_prev)) * 100.0
+            label = f"{curr} vs {prev}"
+            rev_growth[label] = ((r_curr - r_prev) / abs(r_prev)) * 100.0
+            if ("revenue", prev) in no_col or ("revenue", curr) in no_col:
+                unconfirmed.add(f"revenue_growth_pct:{label}")
 
+    ltm_eps: float | None = None
+    pe_ltm: float | None = None
+    pe_ltm_note: str | None = None
     pe: float | None = None
     pe_note: str | None = None
     div_yield: float | None = None
+
+    eps_2025 = vals.get(("eps", "2025"))
+    eps_q3_2026 = vals.get(("eps", "Q1-Q3 2026"))
+    eps_q3_2025 = vals.get(("eps", "Q1-Q3 2025"))
+    if eps_2025 is not None and eps_q3_2026 is not None and eps_q3_2025 is not None:
+        ltm_eps = eps_2025 + eps_q3_2026 - eps_q3_2025
+        if any(
+            ("eps", p) in no_col for p in ("2025", "Q1-Q3 2026", "Q1-Q3 2025")
+        ):
+            unconfirmed.add("ltm_eps")
+
     if share_price is not None and share_price > 0:
-        eps_2025 = vals.get(("eps", "2025"))
+        if ltm_eps is not None:
+            if ltm_eps > 0:
+                pe_ltm = share_price / ltm_eps
+                if "ltm_eps" in unconfirmed:
+                    unconfirmed.add("pe_ltm_ratio")
+            else:
+                pe_ltm_note = f"n/a (LTM EPS is {ltm_eps:.2f} EUR)"
         if eps_2025 is not None:
             if eps_2025 > 0:
                 pe = share_price / eps_2025
+                if ("eps", "2025") in no_col:
+                    unconfirmed.add("pe_ratio")
             else:
-                pe_note = f"n/a (2025 EPS is {eps_2025:.2f} EUR)"
+                pe_note = f"n/a (FY 2025 EPS is {eps_2025:.2f} EUR)"
         dps_2025 = vals.get(("dividend per share", "2025"))
         if dps_2025 is not None:
             div_yield = (dps_2025 / share_price) * 100.0
+            if ("dividend per share", "2025") in no_col:
+                unconfirmed.add("dividend_yield_pct")
 
     return {
         "operating_margin_pct": op_margins,
         "revenue_growth_pct": rev_growth,
         "net_debt_to_equity": debt_to_equity,
+        "ltm_eps": ltm_eps,
+        "pe_ltm_ratio": pe_ltm,
+        "pe_ltm_note": pe_ltm_note,
         "pe_ratio": pe,
         "pe_note": pe_note,
         "dividend_yield_pct": div_yield,
         "share_price": share_price,
+        "unconfirmed": unconfirmed,
     }
 
 
@@ -846,27 +893,44 @@ def _print_report(
     for item in failed:
         print(f"  [FAIL] {item['metric']} ({item['period']}): {'; '.join(item['errors'])}")
 
+    unconfirmed = ratios.get("unconfirmed") or set()
+
+    def _tag(key: str) -> str:
+        return " (unconfirmed)" if key in unconfirmed else ""
+
     print("\n=== Ratios (verified rows only, calculated in code) ===")
     if ratios["operating_margin_pct"]:
         print("Operating margin (%):")
         for period, val in ratios["operating_margin_pct"].items():
-            print(f"  {period}: {val:.2f}%")
+            print(f"  {period}: {val:.2f}%{_tag(f'operating_margin_pct:{period}')}")
     if ratios["revenue_growth_pct"]:
         print("Revenue growth (%):")
         for label, val in ratios["revenue_growth_pct"].items():
-            print(f"  {label}: {val:+.2f}%")
+            print(f"  {label}: {val:+.2f}%{_tag(f'revenue_growth_pct:{label}')}")
     if ratios["net_debt_to_equity"]:
         print("Net debt / equity:")
         for period, val in ratios["net_debt_to_equity"].items():
-            print(f"  {period}: {val:.2f}x")
+            print(f"  {period}: {val:.2f}x{_tag(f'net_debt_to_equity:{period}')}")
     if ratios["share_price"] is not None:
         print(f"Share price: {ratios['share_price']:.2f} EUR")
+        if ratios["ltm_eps"] is not None:
+            print(
+                f"LTM EPS (FY 2025 + Q1-Q3 2026 - Q1-Q3 2025): "
+                f"{ratios['ltm_eps']:.2f} EUR{_tag('ltm_eps')}"
+            )
+        if ratios["pe_ltm_ratio"] is not None:
+            print(f"P/E (LTM EPS): {ratios['pe_ltm_ratio']:.2f}x{_tag('pe_ltm_ratio')}")
+        elif ratios["pe_ltm_note"]:
+            print(f"P/E (LTM EPS): {ratios['pe_ltm_note']}")
         if ratios["pe_ratio"] is not None:
-            print(f"P/E (2025 EPS): {ratios['pe_ratio']:.2f}x")
+            print(f"P/E (FY 2025 EPS): {ratios['pe_ratio']:.2f}x{_tag('pe_ratio')}")
         elif ratios["pe_note"]:
-            print(f"P/E (2025 EPS): {ratios['pe_note']}")
+            print(f"P/E (FY 2025 EPS): {ratios['pe_note']}")
         if ratios["dividend_yield_pct"] is not None:
-            print(f"Dividend yield (2025 DPS): {ratios['dividend_yield_pct']:.2f}%")
+            print(
+                f"Dividend yield (FY 2025 DPS): "
+                f"{ratios['dividend_yield_pct']:.2f}%{_tag('dividend_yield_pct')}"
+            )
 
     print("\n=== Flags ===")
     if flags:

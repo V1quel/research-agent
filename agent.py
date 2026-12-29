@@ -65,7 +65,7 @@ Rules:
 4. Balance sheet dates: always check the column header date before saving net debt or total equity. Comparative columns in interim reports are often 31 December, not the previous 30 September. For Q1-Q3 periods, balance sheet values MUST be as of 30 September of that year. Never calculate, infer, or substitute a 31 December value for a Q1-Q3 period — if the 30 September figure is not printed, mark it missing with value=None.
 5. Never guess or calculate a missing figure. If a metric is genuinely not reported for a period (for example dividend per share in an interim report, or orders received if the company does not report it), call save_figure with value=None, file=None, page=None, and quote="not found".
 6. For quote, pass ONLY the row label (or short phrase in prose) as printed on the page (for example "Net sales" or "Operating profit") — do NOT copy the whole table row of numbers. Always cite the exact page where the number actually appears; never cite a page from memory or save a calculated/derived value. Copy values, units (e.g. "EUR million", "EUR"), file names, 1-based page numbers, and (when the report uses a different line-item name) label directly from the report.
-7. Batch independent tool calls together in a single turn to stay well within the 25-call limit. Save figures promptly after calling read_page, because older full page text is omitted from later turns to save tokens.
+7. Batch independent tool calls together in a single turn to stay well within the 25-call limit.
 8. When finished, summarize what was found and what was marked missing.
 """
 
@@ -312,42 +312,6 @@ def _estimate_tokens(contents: list[types.Content], system_instruction: str) -> 
     return chars // 4
 
 
-def _compact_old_read_pages(contents: list[types.Content]) -> None:
-    """Replace full read_page text in older turns with a short stub to save tokens."""
-    # Keep the most recent Content untouched so the model sees pages it just requested.
-    for content in contents[:-1]:
-        if content.role != "user" or not content.parts:
-            continue
-        new_parts = []
-        changed = False
-        for part in content.parts:
-            fr = part.function_response
-            if (
-                fr is not None
-                and fr.name == "read_page"
-                and isinstance(fr.response, dict)
-                and "text" in fr.response
-            ):
-                stub = {
-                    "file": fr.response.get("file"),
-                    "page": fr.response.get("page"),
-                    "note": (
-                        "Earlier page text omitted from history to save tokens. "
-                        "Call read_page again if needed."
-                    ),
-                }
-                new_parts.append(
-                    types.Part.from_function_response(
-                        name=fr.name, response=stub, id=fr.id
-                    )
-                )
-                changed = True
-            else:
-                new_parts.append(part)
-        if changed:
-            content.parts = new_parts
-
-
 def _extract_token_usage(response: Any) -> dict[str, int]:
     usage = getattr(response, "usage_metadata", None)
     if not usage:
@@ -491,7 +455,6 @@ def run_agent(
 
     try:
         for step in range(1, max_calls + 1):
-            _compact_old_read_pages(contents)
             print(f"[{step}/{max_calls}] Calling {model} for {company}...")
             response = _generate_with_retry(client, model, contents, config, pacer)
             calls_made += 1
@@ -528,6 +491,52 @@ def run_agent(
         )
 
 
+def format_figures_table(company: str) -> str:
+    """Format saved figures for a company from SQLite as a readable table."""
+    periods = ["2024", "2025", "Q1-Q3 2025", "Q1-Q3 2026"]
+    conn = _init_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT metric, period, value, unit, status, label
+            FROM figures
+            WHERE company = ?
+            ORDER BY metric, period
+            """,
+            (company.strip(),),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return f"No figures saved in database for {company}."
+
+    grouped: dict[str, dict[str, str]] = {}
+    units: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    for metric, period, value, unit, status, label in rows:
+        grouped.setdefault(metric, {})
+        grouped[metric][period] = value if status == "found" and value is not None else "MISSING"
+        if unit and status == "found":
+            units[metric] = unit
+        if label:
+            labels[metric] = label
+
+    header = ["Metric", *periods, "Unit", "Own label"]
+    table_rows = [header]
+    for metric in sorted(grouped):
+        vals = [grouped[metric].get(p, "-") for p in periods]
+        table_rows.append([metric, *vals, units.get(metric, "-"), labels.get(metric, "-")])
+
+    widths = [max(len(r[i]) for r in table_rows) for i in range(len(header))]
+    fmt = " | ".join(f"{{:<{w}}}" for w in widths)
+    sep = "-+-".join("-" * w for w in widths)
+    lines = [fmt.format(*table_rows[0]), sep]
+    for row in table_rows[1:]:
+        lines.append(fmt.format(*row))
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Extract company financial figures from PDF reports using Gemini."
@@ -540,8 +549,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    summary = run_agent(args.company, model=args.model)
-    print("\n" + summary)
+    run_agent(args.company, model=args.model)
+    print(f"\n=== Saved Figures: {args.company} ===")
+    print(format_figures_table(args.company))
     print(f"\nSaved figures DB: {_db_path()}")
     print(f"Tool call log:    {_log_path()}")
 

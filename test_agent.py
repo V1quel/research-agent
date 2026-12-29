@@ -230,38 +230,35 @@ class AgentTest(unittest.TestCase):
             pacer_tpm.wait_if_needed(20_000)
             sleep_mock.assert_called_once()
 
-    def test_compact_old_read_pages_keeps_only_latest(self) -> None:
-        old_turn = types.Content(
-            role="user",
-            parts=[
-                types.Part.from_function_response(
-                    name="read_page",
-                    id="r1",
-                    response={"file": "annual_2025.pdf", "page": 1, "text": "LONG OLD TEXT", "tables": []},
-                )
-            ],
-        )
-        model_turn = types.Content(
-            role="model", parts=[types.Part.from_text(text="Checking next page.")]
-        )
-        latest_turn = types.Content(
-            role="user",
-            parts=[
-                types.Part.from_function_response(
-                    name="read_page",
-                    id="r2",
-                    response={"file": "annual_2025.pdf", "page": 2, "text": "FRESH TEXT", "tables": []},
-                )
-            ],
-        )
-        contents = [old_turn, model_turn, latest_turn]
-        agent._compact_old_read_pages(contents)
+    def test_read_page_history_is_preserved(self) -> None:
+        seen_histories: list[list[str]] = []
 
-        old_resp = contents[0].parts[0].function_response.response
-        latest_resp = contents[2].parts[0].function_response.response
-        self.assertNotIn("text", old_resp)
-        self.assertIn("note", old_resp)
-        self.assertEqual(latest_resp["text"], "FRESH TEXT")
+        class _CapturingModels:
+            def __init__(self) -> None:
+                self._responses = [
+                    _fn_response("read_page", {"company": "acme", "file": "annual_2025.pdf", "page": 1}, "r1"),
+                    _fn_response("search_pages", {"company": "acme", "query": "revenue"}, "s1"),
+                    _text_response("Done."),
+                ]
+
+            def generate_content(self, *, contents, **kwargs):
+                texts = []
+                for content in contents:
+                    for part in content.parts or []:
+                        if (
+                            part.function_response
+                            and part.function_response.name == "read_page"
+                        ):
+                            texts.append(part.function_response.response.get("text", ""))
+                seen_histories.append(texts)
+                return self._responses.pop(0)
+
+        client = type("_CapClient", (), {"models": _CapturingModels()})()
+        summary = agent.run_agent("acme", client=client)
+        self.assertEqual(summary, "Done.")
+        # On call 3 (after another tool call), the full read_page text from call 1 must still be present.
+        self.assertTrue(seen_histories[2])
+        self.assertIn("Acme Annual Report 2025", seen_histories[2][0])
 
     def test_prints_total_tokens_from_usage_metadata(self) -> None:
         resp = _text_response("All done.")
