@@ -39,8 +39,8 @@ Extract these metrics:
 - reported operating profit
 - comparable operating profit (or the company's own alternative performance measure for operating profit, such as comparable EBIT, adjusted operating profit, or EBITA; always record the company's exact own name in label and quote)
 - net profit
-- net debt
-- total equity
+- net debt (use the company's plain "Net debt" or "interest-bearing net debt" line, NOT adjusted variants such as "Financial net debt"; use the same definition for every period and save the company's own name in label)
+- total equity (use the "Total equity" line including non-controlling interests, NEVER a subtotal such as equity attributable to owners/parent company)
 - EPS
 - dividend per share
 - orders received (where reported)
@@ -57,15 +57,16 @@ Rules:
    - reported operating profit: "operating profit", "EBIT", "operating income", "operating result"
    - comparable operating profit: "comparable operating profit", "comparable EBIT", "adjusted operating profit", "comparable operating result". If none of those are found, search for the company's alternative performance measures: "alternative performance measures", "EBITA", "adjusted EBITA", "comparable EBITA", "key figures". Save the company's reported measure under metric="comparable operating profit" and pass the company's exact own name for it in label (and include it in quote).
    - net profit: "profit for the period", "result for the period", "profit attributable", "net income"
-   - net debt: "net interest-bearing debt", "interest-bearing net debt", "net financial debt"
-   - total equity: "equity total", "shareholders' equity", "total shareholders' equity"
+   - net debt: "net debt", "interest-bearing net debt", "net interest-bearing debt". Do NOT use adjusted variants such as "Financial net debt" or "adjusted net debt". Keep the exact same line definition for every period and record the company's own name for it in label.
+   - total equity: "total equity", "equity total". NEVER use a subtotal such as "equity attributable to owners" or "equity attributable to equity holders of the parent".
    - EPS: "earnings per share", "basic EPS", "diluted EPS"
    - dividend per share: "dividend", "proposed dividend", "DPS"
    - orders received: "order intake", "new orders", "orders"
-4. Never guess or calculate a missing figure. If a metric is genuinely not reported for a period (for example dividend per share in an interim report, or orders received if the company does not report it), call save_figure with value=None, file=None, page=None, and quote="not found".
-5. Copy values, units (e.g. "EUR million", "EUR"), file names, 1-based page numbers, a short verbatim quote, and (when the report uses a different line-item name) label directly from the report.
-6. Batch independent tool calls together in a single turn to stay well within the 25-call limit. Save figures promptly after calling read_page, because older full page text is omitted from later turns to save tokens.
-7. When finished, summarize what was found and what was marked missing.
+4. Balance sheet dates: always check the column header date before saving net debt or total equity. Comparative columns in interim reports are often 31 December, not the previous 30 September. For Q1-Q3 periods, balance sheet values MUST be as of 30 September of that year. Never calculate, infer, or substitute a 31 December value for a Q1-Q3 period — if the 30 September figure is not printed, mark it missing with value=None.
+5. Never guess or calculate a missing figure. If a metric is genuinely not reported for a period (for example dividend per share in an interim report, or orders received if the company does not report it), call save_figure with value=None, file=None, page=None, and quote="not found".
+6. For quote, pass ONLY the row label (or short phrase in prose) as printed on the page (for example "Net sales" or "Operating profit") — do NOT copy the whole table row of numbers. Always cite the exact page where the number actually appears; never cite a page from memory or save a calculated/derived value. Copy values, units (e.g. "EUR million", "EUR"), file names, 1-based page numbers, and (when the report uses a different line-item name) label directly from the report.
+7. Batch independent tool calls together in a single turn to stay well within the 25-call limit. Save figures promptly after calling read_page, because older full page text is omitted from later turns to save tokens.
+8. When finished, summarize what was found and what was marked missing.
 """
 
 
@@ -95,6 +96,8 @@ def _init_db() -> sqlite3.Connection:
             quote TEXT,
             label TEXT,
             status TEXT NOT NULL,
+            check_status TEXT,
+            check_reason TEXT,
             updated_at TEXT NOT NULL,
             UNIQUE(company, metric, period)
         )
@@ -103,8 +106,29 @@ def _init_db() -> sqlite3.Connection:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(figures)").fetchall()}
     if "label" not in cols:
         conn.execute("ALTER TABLE figures ADD COLUMN label TEXT")
+    if "check_status" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN check_status TEXT")
+    if "check_reason" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN check_reason TEXT")
     conn.commit()
     return conn
+
+
+def clear_balance_sheet_figures(company: str) -> int:
+    """Delete old net debt and total equity rows for a company before re-running."""
+    conn = _init_db()
+    try:
+        with conn:
+            cur = conn.execute(
+                """
+                DELETE FROM figures
+                WHERE company = ? AND LOWER(metric) IN ('net debt', 'total equity')
+                """,
+                (company.strip(),),
+            )
+            return cur.rowcount
+    finally:
+        conn.close()
 
 
 def save_figure(
@@ -121,6 +145,9 @@ def save_figure(
     """Save one extracted financial figure (or a missing record) to SQLite.
 
     Pass value=None when a figure is not reported after searching alternatives.
+    For quote, pass only the row label printed on the cited page (for example
+    "Net sales" or "Operating profit") — verification checks that the number
+    appears on the same line as that label.
     Use label to record the company's own name for the metric when it differs
     (for example "EBITA" or "Comparable EBIT" for comparable operating profit).
     """
@@ -136,8 +163,8 @@ def save_figure(
             conn.execute(
                 """
                 INSERT INTO figures
-                    (company, metric, value, unit, period, file, page, quote, label, status, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (company, metric, value, unit, period, file, page, quote, label, status, check_status, check_reason, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
                 ON CONFLICT(company, metric, period) DO UPDATE SET
                     value = excluded.value,
                     unit = excluded.unit,
@@ -146,6 +173,8 @@ def save_figure(
                     quote = excluded.quote,
                     label = excluded.label,
                     status = excluded.status,
+                    check_status = NULL,
+                    check_reason = NULL,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -425,6 +454,14 @@ def run_agent(
         client = genai.Client(
             http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
         )
+
+    if prompt_override is None:
+        removed = clear_balance_sheet_figures(company)
+        if removed:
+            print(
+                f"Cleared {removed} old balance sheet row(s) "
+                f"(net debt / total equity) for {company}."
+            )
 
     tool_map = {
         "search_pages": tools.search_pages,

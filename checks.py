@@ -70,6 +70,25 @@ PER_SHARE_UNITS: dict[str, float] = {
 _NUMBER_RE = re.compile(
     r"\(?[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d+)?\)?"
 )
+_Q1_Q3_RE = re.compile(r"^q1[-–]q3\s+(20\d{2})$", re.IGNORECASE)
+_DISALLOWED_NET_DEBT_TERMS = (
+    "financial net debt",
+    "adjusted net debt",
+    "comparable net debt",
+)
+_DISALLOWED_EQUITY_TERMS = (
+    "attributable to owners",
+    "attributable to equity holders",
+    "owners of parent",
+    "owners of the parent",
+)
+_HEADER_DATE_TOKEN_RE = re.compile(
+    r"(?i)(?:30\s*sep(?:t(?:ember)?)?\.?|sep(?:t(?:ember)?)?\.?\s*30\.?|30\.0?9\.?|30/0?9|"
+    r"31\s*dec(?:ember)?\.?|dec(?:ember)?\.?\s*31\.?|31\.12\.?|31/12|"
+    r"30\s*jun(?:e)?\.?|jun(?:e)?\.?\s*30\.?|30\.0?6\.?|30/0?6|"
+    r"31\s*mar(?:ch)?\.?|mar(?:ch)?\.?\s*31\.?|31\.0?3\.?|31/0?3)"
+)
+_YEAR_TOKEN_RE = re.compile(r"\b(20\d{2})\b")
 
 
 def _norm_text(text: str) -> str:
@@ -148,6 +167,327 @@ def _number_appears_on_page(value: str, page_text: str) -> bool:
     return False
 
 
+_COL_HEADER_TOKEN_RE = re.compile(
+    r"(?i)"
+    r"(?:10[-–]12/(?:20)?\d{2})"
+    r"|(?:7[-–]9/(?:20)?\d{2})"
+    r"|(?:4[-–]6/(?:20)?\d{2})"
+    r"|(?:1[-–]3/(?:20)?\d{2})"
+    r"|(?:1[-–]9/(?:20)?\d{2})"
+    r"|(?:1[-–]12/(?:20)?\d{2})"
+    r"|(?:q[1-4][-–]q[1-4]\s*20\d{2})"
+    r"|(?:q[1-4]\s*20\d{2})"
+    r"|(?:9m\s*20\d{2})"
+    r"|(?:fy\s*20\d{2})"
+    r"|(?:30\s*sep(?:t(?:ember)?)?\.?\s*20\d{2})"
+    r"|(?:sep(?:t(?:ember)?)?\.?\s*30,?\s*20\d{2})"
+    r"|(?:31\s*dec(?:ember)?\.?\s*20\d{2})"
+    r"|(?:dec(?:ember)?\.?\s*31,?\s*20\d{2})"
+    r"|(?:30[./]0?9[./]20\d{2})"
+    r"|(?:31[./]12[./]20\d{2})"
+    r"|(?:change\s*%?)"
+    r"|(?:\b20\d{2}\b)"
+)
+
+
+def _expand_year(yr: str) -> str:
+    return f"20{yr}" if len(yr) == 2 else yr
+
+
+def _canonical_col_token(token: str) -> str | None:
+    """Normalize a column header token into a canonical period tag."""
+    t = " ".join(token.replace("\u2013", "-").lower().split())
+    if t.startswith("change"):
+        return "change"
+    m = re.fullmatch(r"1-9/(\d{2,4})", t)
+    if m:
+        return f"q1-q3 {_expand_year(m.group(1))}"
+    m = re.fullmatch(r"q1-q3\s*(\d{4})", t) or re.fullmatch(r"9m\s*(\d{4})", t)
+    if m:
+        return f"q1-q3 {m.group(1)}"
+    m = re.fullmatch(r"1-12/(\d{2,4})", t)
+    if m:
+        return f"fy {_expand_year(m.group(1))}"
+    m = re.fullmatch(r"fy\s*(\d{4})", t)
+    if m:
+        return f"fy {m.group(1)}"
+    m = re.search(r"(?:30\s*sep\w*\.?\s*|sep\w*\.?\s*30,?\s*|30[./]0?9[./])(\d{4})", t)
+    if m:
+        return f"sep30 {m.group(1)}"
+    m = re.search(r"(?:31\s*dec\w*\.?\s*|dec\w*\.?\s*31,?\s*|31[./]12[./])(\d{4})", t)
+    if m:
+        return f"dec31 {m.group(1)}"
+    m = re.fullmatch(r"(\d{4})", t)
+    if m:
+        return f"fy {m.group(1)}"
+    # Other period columns (e.g. 7-9/26, 10-12/25, Q3 2026) keep positions aligned.
+    if re.search(r"\d", t):
+        return f"other:{t}"
+    return None
+
+
+def _col_matches_period(canonical: str, period: str, metric: str) -> bool:
+    p = " ".join(period.replace("\u2013", "-").lower().split())
+    is_bs = metric.strip().lower() in {"net debt", "total equity"}
+    m_q = _Q1_Q3_RE.match(p)
+    if m_q:
+        yr = m_q.group(1)
+        if canonical in {f"q1-q3 {yr}", f"sep30 {yr}"}:
+            return True
+        return False
+    m_y = re.fullmatch(r"(20\d{2})", p)
+    if m_y:
+        yr = m_y.group(1)
+        if canonical == f"fy {yr}":
+            return True
+        if is_bs and canonical == f"dec31 {yr}":
+            return True
+        return False
+    return False
+
+
+_FOOTNOTE_RE = re.compile(r"(?<!\()\b\d+\)|\[\d+\]|\*+")
+_LEADING_NOTES_RE = re.compile(r"^[\s,;:]*\d+(?:\s*,\s*\d+)*\s+")
+
+
+def _strip_footnote_marks(text: str) -> str:
+    """Remove trailing footnote marks such as 1), 2), [1], *, ** without touching (95)."""
+    return _FOOTNOTE_RE.sub("", text)
+
+
+def _extract_row_numbers(tail: str, has_note_col: bool = False) -> list[str]:
+    """Extract numeric column tokens after stripping footnote marks and optional Note refs."""
+    cleaned = _strip_footnote_marks(tail.replace("\u2212", "-").replace("\u2013", "-"))
+    if has_note_col:
+        # Remove leading Note reference list (e.g. "1, 2, 3 " or "4 ") when header has a Note column.
+        cleaned = _LEADING_NOTES_RE.sub("", cleaned.lstrip(), count=1)
+    return _NUMBER_RE.findall(cleaned)
+
+
+def _extract_header_columns(lines: list[str], row_idx: int) -> tuple[list[str], bool] | None:
+    """Find the nearest multi-column header above row_idx.
+
+    Returns (canonical_period_tags, has_note_col), or None if no clear header is found.
+    """
+    start = max(0, row_idx - 15)
+    for idx in range(row_idx - 1, start - 1, -1):
+        line = lines[idx]
+        has_note = bool(re.search(r"\bnotes?\b", line, re.IGNORECASE))
+        # 1. Check split two-line header (date on idx, year on idx + 1)
+        if idx + 1 <= row_idx:
+            date_tokens = _HEADER_DATE_TOKEN_RE.findall(line)
+            year_tokens = _YEAR_TOKEN_RE.findall(lines[idx + 1])
+            if len(date_tokens) >= 2 and len(date_tokens) == len(year_tokens):
+                cols = [
+                    _canonical_col_token(f"{d_tok} {y_tok}") or f"other:{d_tok} {y_tok}"
+                    for d_tok, y_tok in zip(date_tokens, year_tokens)
+                ]
+                return cols, has_note
+
+        # 2. Check single-line header with at least 2 period columns
+        raw_tokens = _COL_HEADER_TOKEN_RE.findall(line)
+        canonical = [c for t in raw_tokens if (c := _canonical_col_token(t)) is not None]
+        period_like = [c for c in canonical if c != "change"]
+        if len(period_like) >= 2:
+            # Side-by-side tables repeat the same column headers twice on one line.
+            if len(canonical) % 2 == 0:
+                half = len(canonical) // 2
+                if canonical[:half] == canonical[half:]:
+                    return canonical[:half], has_note
+            return canonical, has_note
+    return None
+
+
+_NEXT_ROW_SEGMENT_RE = re.compile(r"(?:\d[\d.,]*%?|\d\*+)\s+[a-z]")
+
+
+def _is_sentence_quote(norm_label: str) -> bool:
+    """Return True when quote is clearly a prose sentence rather than a short row label."""
+    return len(norm_label.split()) >= 6
+
+
+def _extract_row_tail(norm_label: str, norm_line: str) -> str | None:
+    """Return the text after norm_label if it starts a line or a side-by-side row segment.
+
+    A side-by-side row segment begins immediately after a numeric column from a
+    left-hand table (e.g. '... 11.5 Net debt 14.3 40.6'). A word before the label
+    (such as 'Diluted earnings per share') will NOT match 'Earnings per share'.
+    """
+    pattern = re.compile(
+        rf"(?:^|(?:\d[\d.,]*%?|\d\*+)\s+){re.escape(norm_label)}(?![a-z0-9])"
+    )
+    match = pattern.search(norm_line)
+    if not match:
+        return None
+    tail = norm_line[match.end() :].strip()
+    # Stop at the start of another side-by-side table row on the same line.
+    next_seg = _NEXT_ROW_SEGMENT_RE.search(tail)
+    if next_seg:
+        cut = next_seg.end() - 1
+        tail = tail[:cut].strip()
+    return tail
+
+
+def _line_has_label_and_number(
+    label: str,
+    value: str,
+    page_text: str,
+    period: str = "",
+    metric: str = "",
+) -> tuple[bool, bool, bool, str | None]:
+    """Verify row label starts a line/table-segment (up to 2 wrapped lines) and value matches.
+
+    Returns (label_found, number_ok, column_checked, column_error).
+    Only applies the column check when header and row column counts match exactly.
+    """
+    norm_label = _norm_text(label)
+    if not norm_label:
+        return False, False, False, None
+
+    target = _parse_number(value)
+    lines = page_text.splitlines()
+    is_sentence = _is_sentence_quote(norm_label)
+    label_found = False
+    col_error: str | None = None
+
+    for idx, line in enumerate(lines):
+        norm_line = _norm_text(line)
+        tail: str | None = None
+        row_idx = idx
+        matched_as_sentence = False
+
+        tail = _extract_row_tail(norm_label, norm_line)
+        if tail is None and idx + 1 < len(lines) and len(norm_label) > len(norm_line):
+            next_norm = _norm_text(lines[idx + 1])
+            combined = f"{norm_line} {next_norm}".strip()
+            tail = _extract_row_tail(norm_label, combined)
+            if tail is not None:
+                row_idx = idx + 1
+
+        # Prose sentences (e.g. dividend proposal) may start mid-line.
+        if tail is None and is_sentence and norm_label in norm_line:
+            label_found = True
+            matched_as_sentence = True
+            if _number_appears_on_page(value, _strip_footnote_marks(norm_line)):
+                return True, True, False, None
+            continue
+
+        if tail is None:
+            continue
+
+        label_found = True
+
+        # Must at least appear on this matched row.
+        if not _number_appears_on_page(value, _strip_footnote_marks(tail)):
+            continue
+
+        # Only check column alignment when header & row have the exact same column count.
+        if not matched_as_sentence and target is not None and period:
+            header_info = _extract_header_columns(lines, row_idx)
+            if header_info is not None:
+                header_cols, has_note_col = header_info
+                matching_indices = [
+                    i
+                    for i, col in enumerate(header_cols)
+                    if _col_matches_period(col, period, metric)
+                ]
+                row_nums = _extract_row_numbers(tail, has_note_col=has_note_col)
+                if len(matching_indices) == 1 and len(row_nums) == len(header_cols):
+                    col_idx = matching_indices[0]
+                    col_token = row_nums[col_idx]
+                    col_val = _parse_number(col_token)
+                    is_paren = col_token.strip().startswith("(") and col_token.strip().endswith(")")
+                    matched_col = col_val is not None and (
+                        abs(col_val - target) < 1e-6
+                        or (is_paren and abs(-col_val - target) < 1e-6)
+                    )
+                    if not matched_col:
+                        col_error = (
+                            f"number {value!r} is not in the {period} column "
+                            f"(found {col_token!r} in that column)"
+                        )
+                        continue
+                    return True, True, True, None
+
+        return True, True, False, None
+
+    return label_found, False, False, col_error
+
+
+def _is_sept30_token(token: str) -> bool:
+    t = token.lower()
+    return "sep" in t or "30.9" in t or "30.09" in t or "30/9" in t or "30/09" in t
+
+
+def _has_sept30_date(page_text: str, year: str) -> bool:
+    """Return True if page_text has a 30 September date for year."""
+    inline_patterns = (
+        rf"(?i)\b30\s*sep(?:t(?:ember)?)?\.?\s*{year}\b",
+        rf"(?i)\bsep(?:t(?:ember)?)?\.?\s*30,?\s*{year}\b",
+        rf"\b30[./]0?9[./]{year}\b",
+        rf"\b1[-\u2013]9/{year}\b",
+    )
+    if any(re.search(pat, page_text) for pat in inline_patterns):
+        return True
+
+    # Handle split multi-line headers like:
+    #   30 Sep  30 Sep  31 Dec
+    #     2026    2025    2025
+    lines = page_text.splitlines()
+    for idx in range(len(lines) - 1):
+        date_tokens = _HEADER_DATE_TOKEN_RE.findall(lines[idx])
+        year_tokens = _YEAR_TOKEN_RE.findall(lines[idx + 1])
+        if date_tokens and len(date_tokens) == len(year_tokens):
+            for date_tok, yr_tok in zip(date_tokens, year_tokens):
+                if yr_tok == year and _is_sept30_token(date_tok):
+                    return True
+    return False
+
+
+def _normalize_line_label(row: dict[str, Any]) -> str:
+    raw = (row.get("label") or row.get("quote") or "").strip()
+    s = _norm_text(raw)
+    s = re.sub(r"[*,;:]+", " ", s)
+    s = re.sub(r"\b(?:eur\s+millions?|meur|eur)\b", "", s)
+    return " ".join(s.split())
+
+
+def _check_balance_sheet_rules(
+    metric: str, period: str, label: str, quote: str, page_text: str | None, file_name: str | None, page_num: Any
+) -> list[str]:
+    errs: list[str] = []
+    metric_lower = metric.strip().lower()
+    combined = f"{_norm_text(label)} {_norm_text(quote)}"
+
+    if metric_lower == "net debt":
+        for term in _DISALLOWED_NET_DEBT_TERMS:
+            if term in combined:
+                errs.append(
+                    f"use plain 'Net debt' or 'interest-bearing net debt', not {term!r}"
+                )
+                break
+
+    if metric_lower == "total equity":
+        for term in _DISALLOWED_EQUITY_TERMS:
+            if term in combined:
+                errs.append(
+                    "must use 'Total equity' including non-controlling interests, "
+                    "not equity attributable to owners"
+                )
+                break
+
+    if metric_lower in {"net debt", "total equity"} and page_text is not None:
+        m = _Q1_Q3_RE.match(period.strip())
+        if m:
+            year = m.group(1)
+            if not _has_sept30_date(page_text, year):
+                errs.append(
+                    f"Q1-Q3 balance sheet figure must be as of 30 September {year}, "
+                    f"but no 30 Sep {year} date header was found on {file_name} page {page_num}"
+                )
+    return errs
+
+
 def load_figures(company: str) -> list[dict[str, Any]]:
     """Load saved figures for a company from cache/figures.db."""
     db_path = tools.CACHE_DIR / "figures.db"
@@ -166,6 +506,65 @@ def load_figures(company: str) -> list[dict[str, Any]]:
             (company,),
         ).fetchall()
         return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+VERIFIED_STATUSES = {"verified", "verified, column not checked"}
+
+
+def load_verified_figures(company: str) -> list[dict[str, Any]]:
+    """Load only verified figures for a company from cache/figures.db."""
+    db_path = tools.CACHE_DIR / "figures.db"
+    if not db_path.is_file():
+        return []
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT company, metric, value, unit, period, file, page, quote, label,
+                   status, check_status, check_reason
+            FROM figures
+            WHERE company = ? AND check_status IN ('verified', 'verified, column not checked')
+            ORDER BY metric, period
+            """,
+            (company,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def save_check_results(results: list[dict[str, Any]]) -> None:
+    """Persist check status and reason to SQLite."""
+    if not results:
+        return
+    conn = agent._init_db()
+    try:
+        with conn:
+            for item in results:
+                status = item.get("check_status")
+                if not status:
+                    if item["missing"]:
+                        status = "missing"
+                    elif item["ok"]:
+                        status = (
+                            "verified"
+                            if item.get("column_checked", True)
+                            else "verified, column not checked"
+                        )
+                    else:
+                        status = "failed"
+                reason = None if status != "failed" else "; ".join(item["errors"])
+                conn.execute(
+                    """
+                    UPDATE figures
+                    SET check_status = ?, check_reason = ?
+                    WHERE company = ? AND metric = ? AND period = ?
+                    """,
+                    (status, reason, item["company"], item["metric"], item["period"]),
+                )
     finally:
         conn.close()
 
@@ -204,6 +603,8 @@ def check_figure(row: dict[str, Any]) -> dict[str, Any]:
     file_name = row.get("file")
     page_num = row.get("page")
     quote = row.get("quote") or ""
+    page_text: str | None = None
+    column_checked = False
     if not file_name or not page_num:
         errors.append("missing cited file or page")
     else:
@@ -212,16 +613,24 @@ def check_figure(row: dict[str, Any]) -> dict[str, Any]:
         except (FileNotFoundError, ValueError) as exc:
             errors.append(f"cannot read cited page: {exc}")
         else:
-            norm_page = _norm_text(page_text)
             if not quote.strip():
-                errors.append("quote is empty")
-            elif _norm_text(quote) not in norm_page:
-                errors.append(f"quote not found on {file_name} page {page_num}")
-
-            if not _number_appears_on_page(row.get("value") or "", page_text):
-                errors.append(
-                    f"number {row.get('value')!r} not found on {file_name} page {page_num}"
+                errors.append("quote (row label) is empty")
+            else:
+                label_found, number_on_line, column_checked, col_err = _line_has_label_and_number(
+                    quote, row.get("value") or "", page_text, period=period, metric=metric
                 )
+                if not label_found:
+                    errors.append(
+                        f"row label {quote!r} not found at start of any line on "
+                        f"{file_name} page {page_num}"
+                    )
+                elif col_err:
+                    errors.append(f"{col_err} on {file_name} page {page_num}")
+                elif not number_on_line:
+                    errors.append(
+                        f"number {row.get('value')!r} not found on the same line as "
+                        f"{quote!r} on {file_name} page {page_num}"
+                    )
 
             year_match = re.search(r"\b(20\d{2})\b", period)
             if year_match and year_match.group(1) not in page_text:
@@ -229,12 +638,19 @@ def check_figure(row: dict[str, Any]) -> dict[str, Any]:
                     f"period year {year_match.group(1)} not stated on {file_name} page {page_num}"
                 )
 
+    errors.extend(
+        _check_balance_sheet_rules(
+            metric, period, row.get("label") or "", quote, page_text, file_name, page_num
+        )
+    )
+
     return {
         "company": row["company"],
         "metric": metric,
         "period": period,
         "ok": not errors,
         "missing": False,
+        "column_checked": column_checked,
         "errors": errors,
         "norm_value": norm_value,
         "norm_unit": norm_unit,
@@ -242,8 +658,42 @@ def check_figure(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _check_net_debt_consistency(results: list[dict[str, Any]]) -> None:
+    """Fail found net debt rows if they mix different line definitions across periods."""
+    net_debt_items = [
+        item
+        for item in results
+        if not item["missing"] and item["metric"].strip().lower() == "net debt"
+    ]
+    labels = sorted({_normalize_line_label(item["raw"]) for item in net_debt_items if _normalize_line_label(item["raw"])})
+    if len(labels) > 1:
+        msg = (
+            "inconsistent net debt definition across periods: "
+            + ", ".join(repr(lbl) for lbl in labels)
+        )
+        for item in net_debt_items:
+            item["errors"].append(msg)
+            item["ok"] = False
+
+
 def check_company(company: str) -> list[dict[str, Any]]:
-    return [check_figure(row) for row in load_figures(company)]
+    results = [check_figure(row) for row in load_figures(company)]
+    _check_net_debt_consistency(results)
+    for item in results:
+        if item["missing"]:
+            item["check_status"] = "missing"
+            item["check_reason"] = None
+        elif item["ok"]:
+            item["check_status"] = (
+                "verified"
+                if item.get("column_checked")
+                else "verified, column not checked"
+            )
+            item["check_reason"] = None
+        else:
+            item["check_status"] = "failed"
+            item["check_reason"] = "; ".join(item["errors"])
+    return results
 
 
 def retry_failed_once(
@@ -260,9 +710,10 @@ def retry_failed_once(
         f"Available PDF reports in reports/{company}/: {', '.join(tools.list_reports(company))}",
         "",
         "These previously saved figures failed automated verification. "
-        "Re-read the report pages, fix each one, and call save_figure with an exact "
-        "verbatim quote, exact number, valid unit, and stated period from the cited page "
-        "(or save value=None if truly not reported):",
+        "Re-read the report pages, fix each one, and call save_figure with ONLY the "
+        "row label as quote, the exact printed number, valid unit, and the exact page "
+        "where that number actually appears (never calculate or recall from memory; "
+        "save value=None if truly not reported):",
     ]
     for item in failed:
         raw = item["raw"]
@@ -285,7 +736,13 @@ def retry_failed_once(
 def _index_normalized(results: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
     index: dict[tuple[str, str], float] = {}
     for item in results:
-        if not item["missing"] and item["ok"] and item["norm_value"] is not None:
+        status = item.get("check_status")
+        is_verified = (
+            (status in VERIFIED_STATUSES)
+            if status is not None
+            else (not item["missing"] and item["ok"])
+        )
+        if is_verified and item["norm_value"] is not None:
             key = (item["metric"].strip().lower(), item["period"].strip())
             index[key] = item["norm_value"]
     return index
@@ -373,16 +830,23 @@ def _print_report(
     ratios: dict[str, Any],
     flags: list[str],
 ) -> None:
-    passed = [r for r in results if r["ok"] and not r["missing"]]
+    verified_col = [r for r in results if r.get("check_status") == "verified"]
+    verified_no_col = [
+        r for r in results if r.get("check_status") == "verified, column not checked"
+    ]
     missing = [r for r in results if r["missing"]]
     failed = [r for r in results if not r["ok"]]
 
     print(f"\n=== Verification Report: {company} ===")
-    print(f"Passed: {len(passed)} | Missing: {len(missing)} | Failed: {len(failed)}")
+    print(
+        f"Verified: {len(verified_col)} | "
+        f"Verified (column not checked): {len(verified_no_col)} | "
+        f"Missing: {len(missing)} | Failed: {len(failed)}"
+    )
     for item in failed:
         print(f"  [FAIL] {item['metric']} ({item['period']}): {'; '.join(item['errors'])}")
 
-    print("\n=== Ratios (calculated in code) ===")
+    print("\n=== Ratios (verified rows only, calculated in code) ===")
     if ratios["operating_margin_pct"]:
         print("Operating margin (%):")
         for period, val in ratios["operating_margin_pct"].items():
@@ -445,6 +909,7 @@ def main() -> None:
     results = check_company(args.company)
     if not results:
         raise SystemExit(f"No saved figures found in cache/figures.db for {args.company!r}.")
+    save_check_results(results)
 
     failed = [r for r in results if not r["ok"]]
     if failed and not args.no_retry:
@@ -457,6 +922,7 @@ def main() -> None:
                 file=sys.stderr,
             )
         results = check_company(args.company)
+        save_check_results(results)
 
     share_price = args.price if args.price is not None else _prompt_share_price()
     ratios = calculate_ratios(results, share_price=share_price)

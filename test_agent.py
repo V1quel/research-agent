@@ -115,6 +115,40 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(rows["orders received"], (None, "missing", None))
         self.assertEqual(rows["comparable operating profit"], ("9.5", "found", "EBITA"))
 
+    def test_clear_balance_sheet_figures_before_rerun(self) -> None:
+        agent.save_figure("acme", "revenue", "42", "EUR million", "2025", "annual_2025.pdf", 1, "Revenue")
+        agent.save_figure("acme", "net debt", "10", "EUR million", "2025", "annual_2025.pdf", 1, "Net debt")
+        agent.save_figure("acme", "total equity", "80", "EUR million", "2025", "annual_2025.pdf", 1, "Total equity")
+        agent.save_figure("other", "net debt", "99", "EUR million", "2025", "annual_2025.pdf", 1, "Net debt")
+
+        # Retry pass (prompt_override set) must NOT wipe balance sheet rows.
+        agent.run_agent("acme", client=_FakeClient([_text_response("ok")]), prompt_override="retry one")
+        conn = sqlite3.connect(self.cache_dir / "figures.db")
+        try:
+            count_after_retry = conn.execute(
+                "SELECT COUNT(*) FROM figures WHERE company='acme' AND metric IN ('net debt', 'total equity')"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(count_after_retry, 2)
+
+        # Full run (prompt_override=None) clears old net debt & total equity for target company only.
+        agent.run_agent("acme", client=_FakeClient([_text_response("ok")]))
+        conn = sqlite3.connect(self.cache_dir / "figures.db")
+        try:
+            acme_metrics = {
+                row[0]
+                for row in conn.execute("SELECT metric FROM figures WHERE company='acme'").fetchall()
+            }
+            other_metrics = {
+                row[0]
+                for row in conn.execute("SELECT metric FROM figures WHERE company='other'").fetchall()
+            }
+        finally:
+            conn.close()
+        self.assertEqual(acme_metrics, {"revenue"})
+        self.assertEqual(other_metrics, {"net debt"})
+
     def test_run_agent_executes_and_logs_tools(self) -> None:
         client = _FakeClient(
             [
