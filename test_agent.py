@@ -148,12 +148,13 @@ class AgentTest(unittest.TestCase):
 
     def test_rate_limit_retries_and_25_call_limit(self) -> None:
         rate_err = errors.ClientError(429, {"error": {"message": "rate limit"}})
-        client_retry = _FakeClient([rate_err, _text_response("Recovered")])
+        server_err = errors.ServerError(503, {"error": {"message": "high demand"}})
+        client_retry = _FakeClient([rate_err, server_err, _text_response("Recovered")])
         with patch.object(agent.time, "sleep") as sleep_mock:
             summary = agent.run_agent("acme", client=client_retry)
         self.assertEqual(summary, "Recovered")
-        self.assertEqual(client_retry.models.calls, 2)
-        sleep_mock.assert_called_once()
+        self.assertEqual(client_retry.models.calls, 3)
+        self.assertEqual(sleep_mock.call_count, 2)
 
         endless = [
             _fn_response("search_pages", {"company": "acme", "query": "revenue"}, f"c{i}")

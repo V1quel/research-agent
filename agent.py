@@ -18,6 +18,7 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAX_MODEL_CALLS = 25
 REQUEST_TIMEOUT_MS = 60_000
 MAX_RATE_LIMIT_RETRIES = 6
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 WINDOW_SECONDS = 60.0
 MAX_SEARCH_RESULTS_FOR_MODEL = 15
 
@@ -353,12 +354,13 @@ def _generate_with_retry(
             pacer.record(usage["total"] or est_tokens)
             return response
         except errors.APIError as exc:
-            if exc.code != 429 or attempt == MAX_RATE_LIMIT_RETRIES:
+            if exc.code not in RETRYABLE_STATUS_CODES or attempt == MAX_RATE_LIMIT_RETRIES:
                 raise
             pacer.record(0)
             delay = _retry_delay(exc, attempt)
+            label = "Rate limited" if exc.code == 429 else "Transient API error"
             print(
-                f"Rate limited (429). Waiting {delay:.1f}s before retry "
+                f"{label} ({exc.code}). Waiting {delay:.1f}s before retry "
                 f"({attempt + 1}/{MAX_RATE_LIMIT_RETRIES})...",
                 file=sys.stderr,
             )
@@ -409,6 +411,8 @@ def run_agent(
     company: str,
     model: str = DEFAULT_MODEL,
     client: genai.Client | None = None,
+    prompt_override: str | None = None,
+    max_calls: int = MAX_MODEL_CALLS,
 ) -> str:
     """Run the manual function-calling loop for one company."""
     report_files = tools.list_reports(company)
@@ -435,7 +439,7 @@ def run_agent(
     )
 
     files_list = ", ".join(report_files)
-    prompt = (
+    prompt = prompt_override or (
         f"Company: {company}\n"
         f"Available PDF reports in reports/{company}/: {files_list}\n"
         "Extract and save all requested metrics and periods using the tools. "
@@ -449,9 +453,9 @@ def run_agent(
     calls_made = 0
 
     try:
-        for step in range(1, MAX_MODEL_CALLS + 1):
+        for step in range(1, max_calls + 1):
             _compact_old_read_pages(contents)
-            print(f"[{step}/{MAX_MODEL_CALLS}] Calling {model} for {company}...")
+            print(f"[{step}/{max_calls}] Calling {model} for {company}...")
             response = _generate_with_retry(client, model, contents, config, pacer)
             calls_made += 1
             usage = _extract_token_usage(response)
@@ -478,7 +482,7 @@ def run_agent(
             ]
             contents.append(types.Content(role="user", parts=response_parts))
 
-        return f"Reached the {MAX_MODEL_CALLS}-call limit for {company}."
+        return f"Reached the {max_calls}-call limit for {company}."
     finally:
         print(
             f"\nTokens used: {totals['total']:,} total "

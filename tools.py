@@ -78,6 +78,17 @@ def _load_or_extract_pages(company: str, pdf_path: Path) -> list[str]:
     return pages
 
 
+def get_page_text(company: str, file: str, page: int) -> str:
+    """Return cached extracted text for one 1-based page of a PDF report."""
+    pdf_path = _report_path(company, file)
+    pages = _load_or_extract_pages(company, pdf_path)
+    if page < 1 or page > len(pages):
+        raise ValueError(
+            f"Page {page} out of range for {pdf_path.name} (1-{len(pages)})"
+        )
+    return pages[page - 1]
+
+
 def search_pages(company: str, query: str) -> list[dict]:
     """Search all PDFs in reports/<company>/ for query (case-insensitive).
 
