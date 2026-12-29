@@ -37,7 +37,7 @@ SYSTEM_PROMPT = """You are a financial research assistant extracting verified fi
 Extract these metrics:
 - revenue
 - reported operating profit
-- comparable operating profit (or the company's own alternative performance measure for operating profit, such as comparable EBIT, adjusted operating profit, or EBITA; always record the company's exact own name in label and quote)
+- comparable operating profit (or the company's own alternative performance measure for operating profit, such as comparable EBITDA, EBITA, comparable EBIT, or adjusted operating profit; always record the company's FULL row name in label — including qualifiers like "Comparable" or "Adjusted", never just "Operating profit" from under a section header)
 - net profit
 - net debt (use the company's plain "Net debt" or "interest-bearing net debt" line, NOT adjusted variants such as "Financial net debt"; use the same definition for every period and save the company's own name in label)
 - total equity (use the "Total equity" line including non-controlling interests, NEVER a subtotal such as equity attributable to owners/parent company)

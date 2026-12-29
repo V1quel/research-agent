@@ -464,6 +464,7 @@ class ChecksTest(unittest.TestCase):
             {
                 "metric": "revenue",
                 "period": "2025",
+                "missing": False,
                 "errors": ["quote not found on annual_2025.pdf page 1"],
                 "raw": {
                     "value": "42",
@@ -471,7 +472,14 @@ class ChecksTest(unittest.TestCase):
                     "file": "annual_2025.pdf",
                     "page": 1,
                 },
-            }
+            },
+            {
+                "metric": "comparable operating profit",
+                "period": "2025",
+                "missing": True,
+                "errors": [],
+                "raw": {},
+            },
         ]
         with patch.object(agent, "run_agent", return_value="retried") as run_mock:
             out = checks.retry_failed_once("acme", failed, model="gemini-3.5-flash-lite")
@@ -480,6 +488,8 @@ class ChecksTest(unittest.TestCase):
         prompt_used = run_mock.call_args.kwargs["prompt_override"]
         self.assertIn("quote not found", prompt_used)
         self.assertIn("revenue (2025)", prompt_used)
+        self.assertIn("comparable operating profit (2025): -> MISSING", prompt_used)
+        self.assertIn("alternative performance measures", prompt_used.lower())
 
 
 if __name__ == "__main__":

@@ -51,9 +51,10 @@ DRIVER_QUERIES = [
 _FINANCIAL_DRIVER_CUE_RE = re.compile(
     r"(?i)\b(?:revenue|sales|profit|margin|ebit|ebita|ebitda|volume|price|demand|cost|eur|cash flow)\b"
 )
-MAX_RISK_EXCERPTS = 4
+MAX_RISK_EXCERPTS = 6
 MAX_DRIVER_EXCERPTS = 4
 MAX_PER_FILE = 2
+MAX_RISK_PER_FILE = 3
 RISK_EXCERPT_CHARS = 2200
 DRIVER_EXCERPT_CHARS = 1800
 
@@ -97,7 +98,7 @@ Return ONLY valid JSON with this exact shape:
 
 Strict rules:
 1. For "drivers": write 2-4 sentences explaining what drove changes between periods using ONLY the provided driver excerpts. Do NOT repeat the metrics table.
-2. For "risks": list concrete business risks (e.g. market, commodity, supply chain, regulation, cybersecurity, geopolitical, FX, operational) from the risk/uncertainty excerpts. EXCLUDE forward-looking statement disclaimers and legal boilerplate.
+2. For "risks": list 3-5 specific business risks from BOTH reports' risk/uncertainty excerpts. For each risk, state clearly what could happen and what it would affect (e.g. margins, cash flow, demand, operations, financial position). EXCLUDE forward-looking statement disclaimers and legal boilerplate. If fewer than 3-5 specific risks are supported by the excerpts, return fewer.
 3. Every item's "quote" MUST be copied verbatim from the cited file and page so code can verify it. Do NOT cite anything not present in the excerpts.
 4. Do NOT invent numbers and do NOT give any buy, sell, hold, or price-target recommendation.
 """
@@ -125,23 +126,37 @@ def _is_auditor_boilerplate(text: str) -> bool:
     return any(pat in low for pat in _AUDITOR_BOILERPLATE_PATTERNS)
 
 
+_GENERIC_COMPARABLE_LABELS = {"operating profit", "operating result", "ebit"}
+
+
 def _display_metric_name(metric: str, own_labels: dict[str, str]) -> str:
     if metric.lower() == "comparable operating profit":
-        own = own_labels.get(metric.lower())
-        if own:
-            return f"Comparable measure ({own})"
-        return "Comparable measure"
+        own = (own_labels.get(metric.lower()) or "").strip()
+        if not own or _norm_quote(own) in _GENERIC_COMPARABLE_LABELS:
+            return "Comparable operating profit"
+        return f"Comparable measure ({own})"
     return metric
 
 
-def _format_value(value: float | None, unit: str | None) -> str:
+def _format_value(value: float | None, unit: str | None, decimals: int = 1) -> str:
     if value is None:
         return "—"
     if unit == "EUR":
         return f"{value:.2f}"
-    if abs(value) >= 1000 and abs(value - round(value)) < 1e-6:
-        return f"{value:,.0f}"
-    return f"{value:,.1f}"
+    if abs(value - round(value)) < 1e-6:
+        return f"{round(value):,}"
+    return f"{value:,.{decimals}f}"
+
+
+def _row_decimals(entries: dict[str, dict[str, Any]], unit: str | None) -> int:
+    """Choose consistent decimal precision for fractional values in a row."""
+    if unit == "EUR":
+        return 2
+    for entry in entries.values():
+        val = entry["value"]
+        if abs(val - round(val)) >= 1e-6 and abs(val * 10 - round(val * 10)) >= 1e-6:
+            return 2
+    return 1
 
 
 def _build_metrics_table(verified_rows: list[dict[str, Any]]) -> tuple[str, dict[str, str]]:
@@ -184,12 +199,13 @@ def _build_metrics_table(verified_rows: list[dict[str, Any]]) -> tuple[str, dict
         display_base = next((m for m in METRIC_ORDER if m.lower() == m_key), m_key)
         display_name = _display_metric_name(display_base, own_labels)
         unit = units.get(m_key, "—")
+        row_dec = _row_decimals(by_metric[m_key], units.get(m_key))
         cells = []
         sources: list[str] = []
         for period in PERIODS:
             entry = by_metric[m_key].get(period)
             if entry:
-                formatted = _format_value(entry["value"], entry["unit"])
+                formatted = _format_value(entry["value"], entry["unit"], decimals=row_dec)
                 if entry["col_unchecked"]:
                     formatted += "†"
                     has_dagger = True
@@ -282,6 +298,7 @@ def _find_excerpts(
     excerpt_chars: int,
     skip_disclaimers: bool = False,
     require_financial_cue: bool = False,
+    max_per_file: int = MAX_PER_FILE,
 ) -> list[dict[str, Any]]:
     """Locate relevant report excerpts from cached PDF text without calling the model."""
     seen: set[tuple[str, int]] = set()
@@ -296,7 +313,7 @@ def _find_excerpts(
         for hit in hits:
             fname = hit["file"]
             key = (fname, hit["page"])
-            if key in seen or per_file.get(fname, 0) >= MAX_PER_FILE:
+            if key in seen or per_file.get(fname, 0) >= max_per_file:
                 continue
             try:
                 text = tools.get_page_text(company, fname, hit["page"])
@@ -334,6 +351,7 @@ def _find_risk_excerpts(company: str) -> list[dict[str, Any]]:
         MAX_RISK_EXCERPTS,
         RISK_EXCERPT_CHARS,
         skip_disclaimers=True,
+        max_per_file=MAX_RISK_PER_FILE,
     )
 
 

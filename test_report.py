@@ -219,10 +219,36 @@ class ReportTest(unittest.TestCase):
 
         out_path = report.write_report("acme", share_price=40.0, use_llm=False)
         md = out_path.read_text(encoding="utf-8")
-        self.assertIn("120.0†", md)
+        self.assertIn("120†", md)
+        self.assertNotIn("120.0", md)
         self.assertIn("† Row label and number were verified", md)
         self.assertIn("2025: 15.00% **(unconfirmed)**", md)
         self.assertIn("**P/E (FY 2025 EPS)**: 20.00x\n", md)
+
+    def test_comparable_label_fallback_and_row_number_formatting(self) -> None:
+        self.assertEqual(
+            report._display_metric_name(
+                "comparable operating profit",
+                {"comparable operating profit": "Operating profit"},
+            ),
+            "Comparable operating profit",
+        )
+        self.assertEqual(
+            report._display_metric_name(
+                "comparable operating profit",
+                {"comparable operating profit": "Comparable EBITDA"},
+            ),
+            "Comparable measure (Comparable EBITDA)",
+        )
+        self.assertEqual(
+            report._display_metric_name("comparable operating profit", {}),
+            "Comparable operating profit",
+        )
+        # No ".0" on whole numbers, consistent decimals on fractional numbers in same row.
+        self.assertEqual(report._format_value(360.0, "EUR million", decimals=1), "360")
+        self.assertEqual(report._format_value(308.6, "EUR million", decimals=1), "308.6")
+        self.assertEqual(report._format_value(19016.0, "EUR million", decimals=1), "19,016")
+        self.assertEqual(report._format_value(1.25, "EUR", decimals=2), "1.25")
 
 
 if __name__ == "__main__":

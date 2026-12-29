@@ -34,10 +34,15 @@ def main() -> None:
     results = checks.check_company(args.company)
     checks.save_check_results(results)
     failed = [r for r in results if not r["ok"]]
-    if failed:
-        print(f"{len(failed)} figure(s) failed checks. Retrying once with {args.model}...")
+    missing = [r for r in results if r["missing"]]
+    to_retry = failed + missing
+    if to_retry:
+        print(
+            f"{len(failed)} failed and {len(missing)} missing figure(s). "
+            f"Retrying once with {args.model}..."
+        )
         try:
-            checks.retry_failed_once(args.company, failed, model=args.model)
+            checks.retry_failed_once(args.company, to_retry, model=args.model)
         except (genai_errors.APIError, RuntimeError) as exc:
             print(
                 f"Retry stopped early ({exc}). Continuing with saved figures.",

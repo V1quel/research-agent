@@ -703,27 +703,42 @@ def retry_failed_once(
     model: str = agent.DEFAULT_MODEL,
     client: Any = None,
 ) -> str:
-    """Send failed figures back to the agent once to re-verify and re-save."""
+    """Send failed and missing figures back to the agent once to re-verify and re-save."""
     if not failed:
         return ""
     lines = [
         f"Company: {company}",
         f"Available PDF reports in reports/{company}/: {', '.join(tools.list_reports(company))}",
         "",
-        "These previously saved figures failed automated verification. "
+        "These previously saved figures failed automated verification or were marked missing. "
         "Re-read the report pages, fix each one, and call save_figure with ONLY the "
         "row label as quote, the exact printed number, valid unit, and the exact page "
-        "where that number actually appears (never calculate or recall from memory; "
-        "save value=None if truly not reported):",
+        "where that number actually appears (never calculate or recall from memory). "
+        "For a missing comparable operating profit, search for the company's own "
+        "alternative performance measure (e.g. comparable EBITDA, EBITA, adjusted EBITA, "
+        "comparable EBIT, adjusted operating profit). Keep value=None if a figure truly "
+        "is not in the reports:",
     ]
     for item in failed:
-        raw = item["raw"]
-        reasons = "; ".join(item["errors"])
-        lines.append(
-            f"- {item['metric']} ({item['period']}): saved value={raw.get('value')!r} "
-            f"unit={raw.get('unit')!r} file={raw.get('file')!r} page={raw.get('page')!r} "
-            f"-> FAILED: {reasons}"
-        )
+        raw = item.get("raw") or {}
+        if item.get("missing"):
+            extra = (
+                " Search alternative performance measures (e.g. comparable EBITDA, EBITA, "
+                "adjusted EBITA, comparable EBIT)."
+                if item["metric"].strip().lower() == "comparable operating profit"
+                else " Try alternative line-item names."
+            )
+            lines.append(
+                f"- {item['metric']} ({item['period']}): -> MISSING.{extra} "
+                "Keep value=None if not reported."
+            )
+        else:
+            reasons = "; ".join(item["errors"])
+            lines.append(
+                f"- {item['metric']} ({item['period']}): saved value={raw.get('value')!r} "
+                f"unit={raw.get('unit')!r} file={raw.get('file')!r} page={raw.get('page')!r} "
+                f"-> FAILED: {reasons}"
+            )
     prompt = "\n".join(lines)
     return agent.run_agent(
         company,
@@ -976,10 +991,15 @@ def main() -> None:
     save_check_results(results)
 
     failed = [r for r in results if not r["ok"]]
-    if failed and not args.no_retry:
-        print(f"{len(failed)} figure(s) failed checks. Retrying once with {args.model}...")
+    missing = [r for r in results if r["missing"]]
+    to_retry = failed + missing
+    if to_retry and not args.no_retry:
+        print(
+            f"{len(failed)} failed and {len(missing)} missing figure(s). "
+            f"Retrying once with {args.model}..."
+        )
         try:
-            retry_failed_once(args.company, failed, model=args.model)
+            retry_failed_once(args.company, to_retry, model=args.model)
         except (genai_errors.APIError, RuntimeError) as exc:
             print(
                 f"Retry stopped early ({exc}). Continuing with saved figures.",
