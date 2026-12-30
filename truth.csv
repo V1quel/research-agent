@@ -1,0 +1,109 @@
+company,metric,period,value
+vaisala,revenue,2024,564.6
+vaisala,revenue,2025,596.9
+vaisala,revenue,Q1-Q3 2025,434.6
+vaisala,revenue,Q1-Q3 2026,451.4
+vaisala,reported operating profit,2024,82.9
+vaisala,reported operating profit,2025,85.1
+vaisala,reported operating profit,Q1-Q3 2025,60.5
+vaisala,reported operating profit,Q1-Q3 2026,77.8
+vaisala,comparable operating profit,2024,90.3
+vaisala,comparable operating profit,2025,94.2
+vaisala,comparable operating profit,Q1-Q3 2025,68.0
+vaisala,comparable operating profit,Q1-Q3 2026,83.4
+vaisala,net profit,2024,63.7
+vaisala,net profit,2025,59.8
+vaisala,net profit,Q1-Q3 2025,41.5
+vaisala,net profit,Q1-Q3 2026,57.4
+vaisala,net debt,2024,40.6
+vaisala,net debt,2025,14.3
+vaisala,net debt,Q1-Q3 2025,38.0
+vaisala,net debt,Q1-Q3 2026,-20.0
+vaisala,total equity,2024,308.6
+vaisala,total equity,2025,325.9
+vaisala,total equity,Q1-Q3 2025,306.4
+vaisala,total equity,Q1-Q3 2026,360.0
+vaisala,EPS,2024,1.76
+vaisala,EPS,2025,1.65
+vaisala,EPS,Q1-Q3 2025,1.14
+vaisala,EPS,Q1-Q3 2026,1.58
+vaisala,dividend per share,2024,0.85
+vaisala,dividend per share,2025,0.86
+vaisala,dividend per share,Q1-Q3 2025,MISSING
+vaisala,dividend per share,Q1-Q3 2026,MISSING
+vaisala,orders received,2024,565.6
+vaisala,orders received,2025,517.2
+vaisala,orders received,Q1-Q3 2025,365.2
+vaisala,orders received,Q1-Q3 2026,429.5
+neste,revenue,2024,20635
+neste,revenue,2025,19016
+neste,revenue,Q1-Q3 2025,14062
+neste,revenue,Q1-Q3 2026,17701
+neste,reported operating profit,2024,25
+neste,reported operating profit,2025,503
+neste,reported operating profit,Q1-Q3 2025,209
+neste,reported operating profit,Q1-Q3 2026,2947
+neste,comparable operating profit,2024,1252
+neste,comparable operating profit,2025,1683
+neste,comparable operating profit,Q1-Q3 2025,1083
+neste,comparable operating profit,Q1-Q3 2026,3619
+neste,net profit,2024,-95
+neste,net profit,2025,144
+neste,net profit,Q1-Q3 2025,30
+neste,net profit,Q1-Q3 2026,2335
+neste,net debt,2024,4192
+neste,net debt,2025,3817
+neste,net debt,Q1-Q3 2025,4442
+neste,net debt,Q1-Q3 2026,2772
+neste,total equity,2024,7417
+neste,total equity,2025,7314
+neste,total equity,Q1-Q3 2025,7232
+neste,total equity,Q1-Q3 2026,9514
+neste,EPS,2024,-0.12
+neste,EPS,2025,0.19
+neste,EPS,Q1-Q3 2025,0.04
+neste,EPS,Q1-Q3 2026,3.04
+neste,dividend per share,2024,0.2
+neste,dividend per share,2025,0.2
+neste,dividend per share,Q1-Q3 2025,MISSING
+neste,dividend per share,Q1-Q3 2026,MISSING
+neste,orders received,2024,MISSING
+neste,orders received,2025,MISSING
+neste,orders received,Q1-Q3 2025,MISSING
+neste,orders received,Q1-Q3 2026,MISSING
+fortum,revenue,2024,5800
+fortum,revenue,2025,4989
+fortum,revenue,Q1-Q3 2025,3545
+fortum,revenue,Q1-Q3 2026,4229
+fortum,reported operating profit,2024,1325
+fortum,reported operating profit,2025,939
+fortum,reported operating profit,Q1-Q3 2025,634
+fortum,reported operating profit,Q1-Q3 2026,699
+fortum,comparable operating profit,2024,1178
+fortum,comparable operating profit,2025,924
+fortum,comparable operating profit,Q1-Q3 2025,674
+fortum,comparable operating profit,Q1-Q3 2026,729
+fortum,net profit,2024,1164
+fortum,net profit,2025,765
+fortum,net profit,Q1-Q3 2025,520
+fortum,net profit,Q1-Q3 2026,561
+fortum,net debt,2024,MISSING
+fortum,net debt,2025,1843
+fortum,net debt,Q1-Q3 2025,MISSING
+fortum,net debt,Q1-Q3 2026,1811
+fortum,total equity,2024,9154
+fortum,total equity,2025,8620
+fortum,total equity,Q1-Q3 2025,8168
+fortum,total equity,Q1-Q3 2026,7979
+fortum,EPS,2024,1.30
+fortum,EPS,2025,0.85
+fortum,EPS,Q1-Q3 2025,0.58
+fortum,EPS,Q1-Q3 2026,0.63
+fortum,dividend per share,2024,0.90
+fortum,dividend per share,2025,0.74
+fortum,dividend per share,Q1-Q3 2025,MISSING
+fortum,dividend per share,Q1-Q3 2026,MISSING
+fortum,orders received,2024,MISSING
+fortum,orders received,2025,MISSING
+fortum,orders received,Q1-Q3 2025,MISSING
+fortum,orders received,Q1-Q3 2026,MISSING
