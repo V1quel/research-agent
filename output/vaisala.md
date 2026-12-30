@@ -1,15 +1,15 @@
 # VAISALA — Company Research Report
 
-_Generated 2026-12-29 16:37 UTC. All numbers and ratios are computed in Python from verified database rows only. No buy or sell recommendation is provided._
+_Generated 2026-12-30 16:40 UTC. All numbers and ratios are computed in Python from verified database rows only. No buy or sell recommendation is provided._
 
 ## Key Metrics (Verified Only)
 
 | Metric | Unit | 2024 | 2025 | Q1-Q3 2025 | Q1-Q3 2026 | Sources |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| revenue | EUR million | 564.6 | 596.9 | 434.6 | 451.4 | annual_2025.pdf p.112, q3_2026.pdf p.21 |
-| reported operating profit | EUR million | 82.9 | 85.1 | 60.5 | 77.8 | annual_2025.pdf p.112, q3_2026.pdf p.21 |
+| revenue | EUR million | 564.6 | 596.9 | 434.6 | 451.4 | annual_2025.pdf p.112, q3_2026.pdf p.3 |
+| reported operating profit | EUR million | 82.9 | 85.1 | 60.5† | 77.8† | annual_2025.pdf p.112, q3_2026.pdf p.3 |
 | Comparable measure (EBITA) | EUR million | 90.3 | 94.2 | 68† | 83.4† | annual_2025.pdf p.108, q3_2026.pdf p.3 |
-| net profit | EUR million | 63.7† | 59.8† | 41.5 | 57.4 | annual_2025.pdf p.112, q3_2026.pdf p.21 |
+| net profit | EUR million | 63.7† | 59.8† | 41.5† | 57.4† | annual_2025.pdf p.112, q3_2026.pdf p.3 |
 | net debt | EUR million | 40.6 | 14.3 | 38† | -20† | annual_2025.pdf p.108, q3_2026.pdf p.3 |
 | total equity | EUR million | 308.6 | 325.9 | 306.4 | 360 | annual_2025.pdf p.114, q3_2026.pdf p.23 |
 | EPS | EUR | 1.76 | 1.65 | 1.14 | 1.58 | annual_2025.pdf p.112, q3_2026.pdf p.3 |
@@ -23,8 +23,8 @@ _† Row label and number were verified on the cited page, but column alignment 
 ### Operating margin (%)
 - 2024: 14.68%
 - 2025: 14.26%
-- Q1-Q3 2025: 13.92%
-- Q1-Q3 2026: 17.24%
+- Q1-Q3 2025: 13.92% **(unconfirmed)**
+- Q1-Q3 2026: 17.24% **(unconfirmed)**
 ### Revenue growth (%)
 - 2025 vs 2024: +5.72%
 - Q1-Q3 2026 vs Q1-Q3 2025: +3.87%
@@ -46,16 +46,16 @@ _† Row label and number were verified on the cited page, but column alignment 
 
 ## Summary
 
-- Vaisala's annual gross margin decreased due to exchange rate impacts, US tariffs, and a decline in the high-margin renewable energy business, while operating expenses increased from business acquisitions and sales investments. (`annual_2025.pdf, p. 37`)
-- Net sales increased in the third quarter driven by strong performance in Industrial Measurements, supported by a favorable sales mix and US tariff refunds. (`q3_2026.pdf, p. 4`)
-- Gross margin improved in the third quarter of 2026 due to U.S. tariff refunds, higher net sales, and a favorable sales mix. (`q3_2026.pdf, p. 6`)
+- Vaisala's annual gross margin declined due to exchange rate impacts, US tariffs, and a reduction in the high-margin renewable energy business, while operating expenses grew from recent acquisitions and investments in commercial excellence. (`annual_2025.pdf, p. 37`)
+- Net sales increased driven by strong performance in Industrial Measurements, and profitability benefited from favorable sales mix and US tariff refunds treated as a one-off item. (`q3_2026.pdf, p. 4`)
+- Gross margin and EBITA improved due to US tariff refunds, increased net sales volumes, and a favorable sales mix. (`q3_2026.pdf, p. 6`)
 
 ## Key Risks Named in Reports
 
 - Escalating trade policy measures and potential additional tariffs could negatively impact operative efficiency and financial performance. (`annual_2025.pdf, p. 46`)
-- Prolonged GDP slowdown and economic uncertainty can lead to customer investment delays and decreases, negatively affecting financial performance. (`annual_2025.pdf, p. 27`)
-- Extended lead times or temporary shortages for components may cause delivery delays, interruptions, or higher material costs. (`q3_2026.pdf, p. 18`)
-- Cyber risks and prolonged IT system outages could adversely affect operations and delivery capabilities. (`q3_2026.pdf, p. 18`)
+- Prolonged GDP slowdown and economic uncertainty can lead to customer investment delays and decreases, harming financial performance. (`annual_2025.pdf, p. 27`)
+- Extended lead times or temporary component shortages may cause delivery delays, interruptions, or higher material costs. (`q3_2026.pdf, p. 18`)
+- Prolonged disruptions in manufacturing, major hazards at a factory or critical warehouse, or natural disasters could cause production disruptions and customer delivery delays. (`annual_2025.pdf, p. 42`)
 
 ## What Could Not Be Verified
 
@@ -63,4 +63,4 @@ _† Row label and number were verified on the cited page, but column alignment 
 - **dividend per share** (Q1-Q3 2025)
 - **dividend per share** (Q1-Q3 2026)
 
-_Note: 6 verified row(s) had label and number verified on the cited page, with column alignment not checked._
+_Note: 10 verified row(s) had label and number verified on the cited page, with column alignment not checked._
